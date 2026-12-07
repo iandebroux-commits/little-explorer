@@ -1,0 +1,502 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Little Explorer 0.3</title>
+<style>
+body {
+  background: #202b35;
+  color: white;
+  text-align: center;
+  font-family: Arial;
+}
+
+canvas {
+  width: 100%;
+  max-width: 640px;
+  border: 4px solid black;
+  image-rendering: pixelated;
+}
+</style>
+</head>
+<body>
+
+<h1>🌳 Little Explorer</h1>
+<p>WASD or arrow keys to explore!</p>
+<p id="direction">Standing still</p>
+
+<p id="inventory">
+🪙 Coins: 0 | 🍓 Berries: 0 | 💎 Gems: 0
+</p>
+
+<p id="notice"></p>
+
+<canvas id="game" width="640" height="448"></canvas>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const TILE = 32;
+const WORLD_W = 50;
+const WORLD_H = 35;
+
+const world = [];
+const trees = [];
+const flowers = [];
+
+// Create the world
+function pathY(x) {
+  return 17 + Math.round(3 * Math.sin(x / 5));
+}
+
+for (let y = 0; y < WORLD_H; y++) {
+  world[y] = [];
+
+  for (let x = 0; x < WORLD_W; x++) {
+    let tile = "grass";
+
+    // Winding dirt path
+    if (Math.abs(y - pathY(x)) <= 1) {
+      tile = "path";
+    }
+
+    // Pond
+    const dx = (x - 35) / 5;
+    const dy = (y - 9) / 3.5;
+
+    if (dx * dx + dy * dy < 1) {
+      tile = "water";
+    }
+
+    world[y][x] = tile;
+  }
+}
+
+// Place trees
+const treePositions = [
+  [2,3],[5,6],[9,3],[12,8],[15,3],
+  [18,9],[22,4],[25,8],[29,3],
+  [31,15],[40,4],[43,9],[47,3],
+  [4,28],[9,30],[14,27],[20,31],
+  [26,28],[31,32],[39,29],[44,31],
+  [48,26],[3,13],[8,22],[18,23],
+  [24,13],[28,24],[42,20],[46,16]
+];
+
+for (const [x,y] of treePositions) {
+  if (world[y] && world[y][x] === "grass") {
+    trees.push({x,y});
+  }
+}
+
+// Place flowers
+for (let i = 0; i < 100; i++) {
+  let x = (i * 17 + 7) % WORLD_W;
+  let y = (i * 23 + 4) % WORLD_H;
+
+  if (world[y][x] === "grass") {
+    flowers.push({x,y});
+  }
+}
+
+// Player
+
+// Collectible items
+const collectibles = [
+  {x:7, y:15, type:"coin"},
+  {x:12, y:10, type:"berry"},
+  {x:20, y:20, type:"gem"},
+  {x:27, y:22, type:"coin"},
+  {x:35, y:15, type:"berry"},
+  {x:42, y:15, type:"gem"},
+  {x:45, y:22, type:"coin"},
+  {x:15, y:25, type:"berry"},
+  {x:30, y:5, type:"gem"}
+];
+
+const inventory = {
+  coins: 0,
+  berries: 0,
+  gems: 0
+};
+
+let noticeUntil = 0;
+let noticeText = "";
+
+const player = {
+  x: 4 * TILE,
+  y: pathY(4) * TILE,
+  speed: 150,
+  direction: "down",
+  moving: false
+};
+
+const keys = {};
+
+window.addEventListener("keydown", e => {
+  keys[e.key.toLowerCase()] = true;
+
+  if (e.key.startsWith("Arrow")) {
+    e.preventDefault();
+  }
+});
+
+window.addEventListener("keyup", e => {
+  keys[e.key.toLowerCase()] = false;
+});
+
+window.addEventListener("blur", () => {
+  Object.keys(keys).forEach(k => keys[k] = false);
+});
+
+// Check obstacles
+function blocked(x,y) {
+  const points = [
+    [x+3,y+2],
+    [x+17,y+2],
+    [x+3,y+24],
+    [x+17,y+24]
+  ];
+
+  for (const [px,py] of points) {
+    const tx = Math.floor(px/TILE);
+    const ty = Math.floor(py/TILE);
+
+    if (tx < 0 || ty < 0 ||
+        tx >= WORLD_W || ty >= WORLD_H) {
+      return true;
+    }
+
+    if (world[ty][tx] === "water") return true;
+
+    if (trees.some(t => t.x === tx && t.y === ty)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+// Movement
+function update(dt) {
+  let dx = 0;
+  let dy = 0;
+
+  if (keys["w"] || keys["arrowup"]) {
+    dy--;
+    player.direction = "up";
+  }
+
+  if (keys["s"] || keys["arrowdown"]) {
+    dy++;
+    player.direction = "down";
+  }
+
+  if (keys["a"] || keys["arrowleft"]) {
+    dx--;
+    player.direction = "left";
+  }
+
+  if (keys["d"] || keys["arrowright"]) {
+    dx++;
+    player.direction = "right";
+  }
+
+  player.moving = dx !== 0 || dy !== 0;
+
+  if (dx && dy) {
+    dx *= 0.7071;
+    dy *= 0.7071;
+  }
+
+  const nextX = player.x + dx * player.speed * dt;
+  const nextY = player.y + dy * player.speed * dt;
+
+  if (!blocked(nextX, player.y)) player.x = nextX;
+  if (!blocked(player.x, nextY)) player.y = nextY;
+
+// Check for collectible items
+for (let i = collectibles.length - 1; i >= 0; i--) {
+  const item = collectibles[i];
+
+  const itemX = item.x * TILE + TILE / 2;
+  const itemY = item.y * TILE + TILE / 2;
+
+  const playerX = player.x + 10;
+  const playerY = player.y + 12;
+
+  const distance = Math.hypot(
+    itemX - playerX,
+    itemY - playerY
+  );
+
+  if (distance < 22) {
+    if (item.type === "coin") {
+      inventory.coins++;
+      noticeText = "🪙 Coin collected!";
+    }
+
+    if (item.type === "berry") {
+      inventory.berries++;
+      noticeText = "🍓 Berry collected!";
+    }
+
+    if (item.type === "gem") {
+      inventory.gems++;
+      noticeText = "💎 Gem collected!";
+    }
+
+    collectibles.splice(i, 1);
+    noticeUntil = performance.now() + 1500;
+
+    document.getElementById("inventory").textContent =
+      `🪙 Coins: ${inventory.coins} | 🍓 Berries: ${inventory.berries} | 💎 Gems: ${inventory.gems}`;
+  }
+}
+
+  document.getElementById("direction").textContent =
+    player.moving
+      ? "Walking " + player.direction
+      : "Standing still";
+}
+
+// Camera
+function getCamera() {
+  return {
+    x: Math.max(0, Math.min(
+      player.x - canvas.width/2,
+      WORLD_W*TILE - canvas.width
+    )),
+    y: Math.max(0, Math.min(
+      player.y - canvas.height/2,
+      WORLD_H*TILE - canvas.height
+    ))
+  };
+}
+
+// Draw world
+function drawWorld(camera) {
+  const startX = Math.floor(camera.x/TILE);
+  const startY = Math.floor(camera.y/TILE);
+
+  const endX = Math.min(WORLD_W, startX + 22);
+  const endY = Math.min(WORLD_H, startY + 16);
+
+  for (let y = startY; y < endY; y++) {
+    for (let x = startX; x < endX; x++) {
+      const sx = x*TILE - camera.x;
+      const sy = y*TILE - camera.y;
+
+      const type = world[y][x];
+
+      if (type === "grass") {
+        ctx.fillStyle = "#4d9b45";
+      } else if (type === "path") {
+        ctx.fillStyle = "#b99a65";
+      } else {
+        ctx.fillStyle = "#388fc0";
+      }
+
+      ctx.fillRect(sx,sy,TILE,TILE);
+
+      // Grass details
+      if (type === "grass" && (x*7+y*13)%5===0) {
+        ctx.fillStyle = "#63ad52";
+        ctx.fillRect(sx+9,sy+11,3,3);
+      }
+
+      // Path details
+      if (type === "path" && (x+y)%4===0) {
+        ctx.fillStyle = "#c9aa77";
+        ctx.fillRect(sx+10,sy+13,5,3);
+      }
+
+      // Water details
+      if (type === "water" && (x+y)%3===0) {
+        ctx.fillStyle = "#63b8d7";
+        ctx.fillRect(sx+8,sy+12,12,3);
+      }
+    }
+  }
+
+  // Flowers
+  for (const f of flowers) {
+    const sx = f.x*TILE-camera.x;
+    const sy = f.y*TILE-camera.y;
+
+    if (sx < -32 || sy < -32 ||
+        sx > 640 || sy > 448) continue;
+
+    ctx.fillStyle = "#ffe65b";
+    ctx.fillRect(sx+13,sy+12,6,6);
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(sx+9,sy+11,4,4);
+    ctx.fillRect(sx+18,sy+11,4,4);
+  }
+
+// Draw collectibles
+for (const item of collectibles) {
+  const sx = item.x * TILE - camera.x;
+  const sy = item.y * TILE - camera.y;
+
+  if (sx < -32 || sy < -32 ||
+      sx > 640 || sy > 448) continue;
+
+  if (item.type === "coin") {
+    // Gold coin
+    ctx.fillStyle = "#d99b24";
+    ctx.fillRect(sx+10, sy+9, 13, 15);
+
+    ctx.fillStyle = "#ffe65b";
+    ctx.fillRect(sx+13, sy+11, 7, 11);
+  }
+
+  if (item.type === "berry") {
+    // Red berries
+    ctx.fillStyle = "#286b32";
+    ctx.fillRect(sx+13, sy+7, 5, 6);
+
+    ctx.fillStyle = "#e83e52";
+    ctx.fillRect(sx+8, sy+13, 8, 8);
+    ctx.fillRect(sx+15, sy+13, 8, 8);
+    ctx.fillRect(sx+12, sy+18, 7, 5);
+  }
+
+  if (item.type === "gem") {
+    // Blue crystal
+    ctx.fillStyle = "#1686c4";
+    ctx.fillRect(sx+11, sy+7, 11, 17);
+
+    ctx.fillStyle = "#65dcf2";
+    ctx.fillRect(sx+14, sy+10, 4, 10);
+  }
+}
+
+  // Trees
+  for (const t of trees) {
+    const sx = t.x*TILE-camera.x;
+    const sy = t.y*TILE-camera.y;
+
+    if (sx < -40 || sy < -40 ||
+        sx > 680 || sy > 480) continue;
+
+    ctx.fillStyle = "#754526";
+    ctx.fillRect(sx+12,sy+17,9,15);
+
+    ctx.fillStyle = "#216b36";
+    ctx.fillRect(sx+1,sy+1,30,25);
+
+    ctx.fillStyle = "#328b43";
+    ctx.fillRect(sx+7,sy+5,18,15);
+  }
+}
+
+// Draw character
+function drawPlayer(time,camera) {
+  const x = Math.round(player.x-camera.x);
+  const y = Math.round(player.y-camera.y);
+
+  const frame = player.moving
+    ? Math.floor(time/160)%2
+    : 0;
+
+  const offset = frame===1 ? 3 : 0;
+
+  // Shadow
+  ctx.fillStyle = "#286333";
+  ctx.fillRect(x+3,y+24,17,4);
+
+  // Boots
+  ctx.fillStyle = "#684126";
+  ctx.fillRect(x+2,y+20+offset,7,5);
+  ctx.fillRect(x+12,y+20-offset,7,5);
+
+  // Green outfit
+  ctx.fillStyle = "#348c43";
+  ctx.fillRect(x+2,y+10,17,11);
+
+  // Backpack
+  ctx.fillStyle = "#76502d";
+
+  if (player.direction==="up") {
+    ctx.fillRect(x+4,y+11,13,7);
+  } else if (player.direction==="left") {
+    ctx.fillRect(x+14,y+12,5,7);
+  } else if (player.direction==="right") {
+    ctx.fillRect(x+2,y+12,5,7);
+  } else {
+    ctx.fillRect(x+4,y+11,4,7);
+  }
+
+  // Face
+  ctx.fillStyle = "#efc49a";
+  ctx.fillRect(x+4,y,13,12);
+
+  // Blonde hair
+  ctx.fillStyle = "#f2d35e";
+  ctx.fillRect(x+3,y,15,5);
+
+  if (player.direction==="left") {
+    ctx.fillRect(x+3,y+2,4,8);
+  } else if (player.direction==="right") {
+    ctx.fillRect(x+14,y+2,4,8);
+  } else if (player.direction==="up") {
+    ctx.fillRect(x+3,y,15,11);
+  }
+
+  // Eyes
+  ctx.fillStyle = "#292929";
+
+  if (player.direction==="down") {
+    ctx.fillRect(x+7,y+6,2,2);
+    ctx.fillRect(x+13,y+6,2,2);
+  }
+
+  if (player.direction==="left") {
+    ctx.fillRect(x+5,y+6,2,2);
+  }
+
+  if (player.direction==="right") {
+    ctx.fillRect(x+15,y+6,2,2);
+  }
+}
+
+// Game loop
+let previous = 0;
+
+function gameLoop(time) {
+  const dt = previous===0
+    ? 0
+    : Math.min((time-previous)/1000,0.05);
+
+  previous = time;
+
+  update(dt);
+
+  ctx.clearRect(0,0,640,448);
+
+  const camera = getCamera();
+
+  drawWorld(camera);
+  drawPlayer(time,camera);
+
+// Collection notification
+const notice = document.getElementById("notice");
+
+if (time < noticeUntil) {
+  notice.textContent = noticeText;
+} else {
+  notice.textContent = "";
+}
+
+  requestAnimationFrame(gameLoop);
+}
+
+requestAnimationFrame(gameLoop);
+</script>
+
+</body>
+</html>
